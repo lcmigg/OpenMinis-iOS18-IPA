@@ -20,11 +20,11 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 350
     env:
       UPSTREAM_REF: ${{ inputs.upstream_ref || '91901db77349579890c2449d607a19e93caf5274' }}
-      DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - name: Checkout upstream OpenMinis
         uses: actions/checkout@v4
