@@ -131,6 +131,7 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             IPHONEOS_DEPLOYMENT_TARGET=18.0 \
+          OTHER_SWIFT_FLAGS='$(inherited) -Xfrontend -solver-scope-threshold=10000000 -Xfrontend -solver-memory-threshold=2000000000' \          
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             build
