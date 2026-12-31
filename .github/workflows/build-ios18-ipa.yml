@@ -129,16 +129,10 @@ jobs:
           # OTHER_SWIFT_FLAGS value passed on its command line (run #4).
           sed -i '' 's|OTHER_SWIFT_FLAGS = "";|OTHER_SWIFT_FLAGS = "-Xfrontend -solver-scope-threshold=10000000 -Xfrontend -solver-memory-threshold=2000000000";|g' src/ios/Minis.xcodeproj/project.pbxproj
           grep -c 'solver-scope-threshold' src/ios/Minis.xcodeproj/project.pbxproj
-          xcodebuild \
-            -project src/ios/Minis.xcodeproj \
-            -scheme Minis \
-            -configuration Release \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            IPHONEOS_DEPLOYMENT_TARGET=18.0 \          
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            build
+          # Single line on purpose: a trailing space after a line-continuation
+          # backslash in the web-edited file turned into a ' ' argument and
+          # dropped the remaining args (runs #4 and #5).
+          xcodebuild -project src/ios/Minis.xcodeproj -scheme Minis -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DerivedData" IPHONEOS_DEPLOYMENT_TARGET=18.0 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
 
       - name: Verify and package IPA
         id: package
