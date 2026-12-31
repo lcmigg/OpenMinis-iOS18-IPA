@@ -51,7 +51,10 @@ jobs:
 
       - name: Install build tools
         run: |
-          brew install ninja llvm libarchive pkg-config meson || brew upgrade ninja llvm libarchive pkg-config meson || true
+          brew install ninja llvm lld libarchive pkg-config meson || brew upgrade ninja llvm lld libarchive pkg-config meson || true
+          echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
+          ln -sf "$(brew --prefix lld)/bin/ld.lld" "$(brew --prefix llvm)/bin/ld.lld"
+          "$(brew --prefix lld)/bin/ld.lld" --version
           ninja --version
           meson --version
           pkg-config --version
