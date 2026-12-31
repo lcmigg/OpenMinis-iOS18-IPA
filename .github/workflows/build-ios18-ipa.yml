@@ -124,10 +124,11 @@ jobs:
         working-directory: upstream
         run: |
           set -euxo pipefail
-          # Raise Swift solver thresholds (type-check timeouts in run #3).
+          # Raise Swift solver thresholds (type-check timeouts in runs #3/#6;
+          # run #6 still failed with scope/memory raised, trail was missing).
           # Inject into the project file: xcodebuild misparses a space-separated
           # OTHER_SWIFT_FLAGS value passed on its command line (run #4).
-          sed -i '' 's|OTHER_SWIFT_FLAGS = "";|OTHER_SWIFT_FLAGS = "-Xfrontend -solver-scope-threshold=10000000 -Xfrontend -solver-memory-threshold=2000000000";|g' src/ios/Minis.xcodeproj/project.pbxproj
+          sed -i '' 's|OTHER_SWIFT_FLAGS = "";|OTHER_SWIFT_FLAGS = "-Xfrontend -solver-scope-threshold=50000000 -Xfrontend -solver-trail-threshold=2000000000 -Xfrontend -solver-memory-threshold=4000000000";|g' src/ios/Minis.xcodeproj/project.pbxproj
           grep -c 'solver-scope-threshold' src/ios/Minis.xcodeproj/project.pbxproj
           # Single line on purpose: a trailing space after a line-continuation
           # backslash in the web-edited file turned into a ' ' argument and
