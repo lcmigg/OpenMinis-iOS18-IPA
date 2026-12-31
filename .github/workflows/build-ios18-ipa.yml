@@ -1,0 +1,201 @@
+name: Build OpenMinis unsigned IPA (iOS 18)
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: "OpenMinis/OpenMinis ref to build"
+        required: true
+        default: "91901db77349579890c2449d607a19e93caf5274"
+  push:
+    paths:
+      - ".github/workflows/build-ios18-ipa.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: openminis-ios18-ipa
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 350
+    env:
+      UPSTREAM_REF: ${{ inputs.upstream_ref || '91901db77349579890c2449d607a19e93caf5274' }}
+      DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+    steps:
+      - name: Checkout upstream OpenMinis
+        uses: actions/checkout@v4
+        with:
+          repository: OpenMinis/OpenMinis
+          ref: ${{ env.UPSTREAM_REF }}
+          path: upstream
+          fetch-depth: 1
+          submodules: false
+
+      - name: Init iSH submodule only
+        working-directory: upstream
+        run: |
+          git submodule update --init --depth 1 deps/ish
+          git rev-parse HEAD
+          ls deps/ish | head
+
+      - name: Show toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          ls /Applications | grep -i '^Xcode' || true
+
+      - name: Install build tools
+        run: |
+          brew install ninja llvm libarchive pkg-config meson || brew upgrade ninja llvm libarchive pkg-config meson || true
+          ninja --version
+          meson --version
+          pkg-config --version
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.x"
+          cache: false
+
+      - name: Ensure Metal toolchain
+        run: |
+          if xcrun -sdk iphoneos metal --version; then
+            echo "Metal toolchain present"
+          else
+            xcodebuild -downloadComponent MetalToolchain
+            xcrun -sdk iphoneos metal --version
+          fi
+
+      - name: Restore native deps cache
+        id: deps-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            upstream/deps/lame-build
+            upstream/deps/frameworks
+            upstream/deps/libs
+            upstream/deps/include
+            upstream/deps/resources
+          key: openminis-deps-${{ env.UPSTREAM_REF }}-v1
+
+      - name: Build native dependencies
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        working-directory: upstream
+        run: |
+          set -euxo pipefail
+          cp src/ios/Configs/ProviderCustomization.xcconfig.example \
+             src/ios/Configs/ProviderCustomization.xcconfig
+          ./deps/build_lame.sh
+          ./deps/build_ffmpeg.sh
+          ./deps/build_ish.sh
+          ./deps/prepare_alpine_rootfs.sh
+          ./deps/build_rclone_ios.sh
+          du -sh deps/lame-build deps/frameworks deps/libs deps/include deps/resources
+
+      - name: Save native deps cache
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            upstream/deps/lame-build
+            upstream/deps/frameworks
+            upstream/deps/libs
+            upstream/deps/include
+            upstream/deps/resources
+          key: openminis-deps-${{ env.UPSTREAM_REF }}-v1
+
+      - name: Prepare config (cache-hit path)
+        if: steps.deps-cache.outputs.cache-hit == 'true'
+        working-directory: upstream
+        run: |
+          cp -n src/ios/Configs/ProviderCustomization.xcconfig.example \
+             src/ios/Configs/ProviderCustomization.xcconfig || true
+          ls deps/libs deps/frameworks deps/resources | head -n 50
+
+      - name: Build Minis.app (unsigned, iOS 18.0 minimum)
+        working-directory: upstream
+        run: |
+          set -euxo pipefail
+          xcodebuild \
+            -project src/ios/Minis.xcodeproj \
+            -scheme Minis \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            IPHONEOS_DEPLOYMENT_TARGET=18.0 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: Verify and package IPA
+        id: package
+        run: |
+          set -euxo pipefail
+          APP="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/Minis.app"
+          test -d "$APP"
+          PLIST="$APP/Info.plist"
+          MIN_OS=$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$PLIST")
+          VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")
+          BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST")
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PLIST")
+          echo "Bundle: $BUNDLE_ID  Version: $VERSION ($BUILD)  MinimumOSVersion: $MIN_OS"
+          test "$MIN_OS" = "18.0"
+          echo "--- extensions ---"
+          find "$APP" -maxdepth 3 -name '*.appex' -print | while read -r ext; do
+            echo "$ext"
+            /usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$ext/Info.plist" || true
+          done
+          echo "--- executable ---"
+          EXEC=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$PLIST")
+          file "$APP/$EXEC"
+          echo "--- sandbox resources (first matches) ---"
+          find "$APP" -iname '*alpine*' -o -iname '*rootfs*' | head -n 20
+          mkdir -p "$RUNNER_TEMP/Payload" dist
+          cp -R "$APP" "$RUNNER_TEMP/Payload/"
+          IPA="Minis-${VERSION}-iOS18-unsigned.ipa"
+          (cd "$RUNNER_TEMP" && ditto -c -k --sequesterRsrc --keepParent Payload "$GITHUB_WORKSPACE/dist/$IPA")
+          shasum -a 256 "dist/$IPA" | tee "dist/$IPA.sha256"
+          ls -lh dist
+          {
+            echo "ipa_name=$IPA"
+            echo "version=$VERSION"
+            echo "build=$BUILD"
+            echo "min_os=$MIN_OS"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "## OpenMinis unsigned IPA"
+            echo ""
+            echo "- File: \`$IPA\`"
+            echo "- Version: $VERSION ($BUILD)"
+            echo "- MinimumOSVersion: **$MIN_OS**"
+            echo "- Upstream: OpenMinis/OpenMinis @ $UPSTREAM_REF"
+            echo "- Signing: unsigned, re-sign before installing"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.ipa_name }}
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          TAG="openminis-ios18-${{ github.run_number }}"
+          IPA="${{ steps.package.outputs.ipa_name }}"
+          NOTES="Unsigned IPA built from OpenMinis/OpenMinis @ $UPSTREAM_REF. MinimumOSVersion 18.0 (iOS 18+). Re-sign with your own certificate/tool before installing. Upstream is GPL-3.0."
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "dist/$IPA" "dist/$IPA.sha256" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" "dist/$IPA" "dist/$IPA.sha256" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "OpenMinis ${{ steps.package.outputs.version }} unsigned IPA (iOS 18+)" \
+              --notes "$NOTES"
