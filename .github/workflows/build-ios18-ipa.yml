@@ -157,27 +157,28 @@ jobs:
           # a crash log on iOS 18.6.2). Fall back to a sandbox directory.
           python3 <<'PY'
           import pathlib
+          # NOTE: keep every pattern on one line. Multi-line triple-quoted
+          # patterns lose their indentation to YAML block-scalar stripping
+          # and then fail to match (run #9).
           p = pathlib.Path("src/ios/Shared/Platform/AppDirectories.swift")
           s = p.read_text()
-          old = """        #if os(iOS)
-          FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID)
-          #else"""
-          new = """        #if os(iOS)
-          if let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID) {
-              return container
-          }
-          let fallback = URL(fileURLWithPath: MinisLibraryDirectory(), isDirectory: true)
-              .appendingPathComponent("AppGroupFallback", isDirectory: true)
-          try? FileManager.default.createDirectory(at: fallback, withIntermediateDirectories: true)
-          return fallback
-          #else"""
-          assert old in s, "AppDirectories pattern not found"
-          p.write_text(s.replace(old, new))
+          old = "        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID)"
+          lines = [
+              "        if let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID) {",
+              "            return container",
+              "        }",
+              "        let fallback = URL(fileURLWithPath: MinisLibraryDirectory(), isDirectory: true)",
+              "            .appendingPathComponent(\"AppGroupFallback\", isDirectory: true)",
+              "        try? FileManager.default.createDirectory(at: fallback, withIntermediateDirectories: true)",
+              "        return fallback",
+          ]
+          assert s.count(old) == 1, "AppDirectories pattern not found"
+          p.write_text(s.replace(old, "\n".join(lines)))
           p = pathlib.Path("src/ios/MinisApp.swift")
           s = p.read_text()
           old = '        let container = fm.containerURL(forSecurityApplicationGroupIdentifier: "group.com.openminis.app")!'
           new = '        guard let container = fm.containerURL(forSecurityApplicationGroupIdentifier: "group.com.openminis.app") else { return }'
-          assert old in s, "MinisApp pattern not found"
+          assert s.count(old) == 1, "MinisApp pattern not found"
           p.write_text(s.replace(old, new))
           print("App Group fallback patched")
           PY
