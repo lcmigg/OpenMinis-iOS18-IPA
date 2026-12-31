@@ -120,6 +120,34 @@ jobs:
              src/ios/Configs/ProviderCustomization.xcconfig || true
           ls deps/libs deps/frameworks deps/resources | head -n 50
 
+      - name: Split SwiftUI body chains (type-check timeout)
+        working-directory: upstream
+        run: |
+          # Run #7 still failed type-checking ContentView.swift:1214 even with
+          # raised solver thresholds. Break the two huge body modifier chains
+          # into AnyView segments of 8 modifiers so each segment type-checks
+          # independently. Semantics unchanged (static view types).
+          python3 <<'PY'
+          import pathlib
+          for name in ["src/ios/Views/ContentView/ContentView.swift", "src/ios/Views/Chat/AIChatView/AIChatView.swift"]:
+              p = pathlib.Path(name)
+              lines = p.read_text().splitlines()
+              body = next(i for i, l in enumerate(lines) if l == "    var body: some View {")
+              end = next(i for i in range(body + 1, len(lines)) if lines[i] == "    }")
+              mods = [i for i in range(body + 1, end) if lines[i].startswith("        .")]
+              bounds = mods[8::8]
+              assert bounds, name
+              inserts = {body + 1: ["        AnyView("] * (len(bounds) + 1), end: ["        )"]}
+              for b in bounds:
+                  inserts[b] = ["        )"]
+              out = []
+              for i, l in enumerate(lines):
+                  out.extend(inserts.get(i, []))
+                  out.append(l)
+              p.write_text("\n".join(out) + "\n")
+              print(name, "modifiers", len(mods), "segments", len(bounds) + 1)
+          PY
+
       - name: Build Minis.app (unsigned, iOS 18.0 minimum)
         working-directory: upstream
         run: |
@@ -202,3 +230,4 @@ jobs:
               --repo "$GITHUB_REPOSITORY" \
               --title "OpenMinis ${{ steps.package.outputs.version }} unsigned IPA (iOS 18+)" \
               --notes "$NOTES"
+          fi
